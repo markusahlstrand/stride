@@ -315,7 +315,7 @@ export function App() {
           session.email ? ` as ${session.email}` : ''
         }, but this account has no seat in this gym. Ask an admin for an invitation.`}
         action="Sign out"
-        href="/api/auth/logout"
+        href="/api/auth/logout?federated"
         quiet
       />
     );
