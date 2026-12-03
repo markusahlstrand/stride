@@ -40,6 +40,7 @@ export const TRAIN_PERM = {
   messagePost: permissionKey.parse('message:post'),
   resultLog: permissionKey.parse('result:log'),
   resultRead: permissionKey.parse('result:read'),
+  signupProvision: permissionKey.parse('signup:provision'),
 };
 
 /**
@@ -98,6 +99,12 @@ export const strideManifest = moduleManifest.parse({
     },
     { key: 'result:log', description: 'Record training sessions and set results, and drive a program through its lifecycle' },
     { key: 'result:read', description: 'Read trainees, their programs and their results' },
+    {
+      key: 'signup:provision',
+      description:
+        'Ask the platform for a new gym of their own for a signed-in account that has no seat here, and read how that request stands. For the sign-in edge (a system principal) only — never a role a person holds',
+      holder: 'system',
+    },
   ],
   // The vertical emits its own domain events and consumes none: nothing here
   // listens to anything. Every payload is FAT — a consumer must never need a
@@ -137,6 +144,7 @@ export const strideManifest = moduleManifest.parse({
       { type: 'stride.sleep-recorded', schemaVersion: 1 },
       { type: 'stride.activity-day-recorded', schemaVersion: 1 },
       { type: 'stride.template-shared', schemaVersion: 1 },
+      { type: 'stride.gym-requested', schemaVersion: 1 },
       { type: 'stride.template-item-removed', schemaVersion: 1 },
     ],
     consumes: [],

@@ -19,6 +19,20 @@ export interface AuthSession {
   principal: string | null;
   email: string | null;
   name: string | null;
+  /**
+   * Signed in with no seat here: where this account's own gym stands, so the gate can
+   * offer one. Null when it could not be read — the gate still offers to try.
+   */
+  signup?: SignupState | null;
+}
+
+/** A gym of one's own, as the sign-in edge reports it (`src/signup-routes.ts`). */
+export interface SignupState {
+  /** `unavailable`: this address cannot create gyms; `none`: nobody has asked yet. */
+  state: 'none' | 'pending' | 'ready' | 'failed' | 'unavailable';
+  /** Where the new gym lives, once it is ready. */
+  destination: string | null;
+  error: string | null;
 }
 
 /** Who the caller is in gym vocabulary — decided by the kernel, not the client. */
@@ -638,6 +652,10 @@ export const api = {
   phasedToday: () => get<{ programId: string; title: string; timezone: string; pausedOn: string | null; canManage: boolean; days: PhasedProgramView['days'] }[]>('/phased-today'),
   /** Signed in? Seated? Unclaimed gym? Answers while signed out, never 403s. */
   session: () => get<AuthSession>('/session'),
+  /** Where my own gym stands. Only answers a signed-in account with no seat here. */
+  signupStatus: () => get<SignupState>('/signup'),
+  /** Ask for a gym of my own. Takes no input: who, which address and where come from the session. */
+  requestGym: () => post<SignupState>('/signup'),
   /** Who I am in this gym — an operation, so the kernel decides whether to answer. */
   whoami: () => get<WhoAmI>('/whoami'),
 

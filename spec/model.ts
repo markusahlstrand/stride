@@ -473,4 +473,14 @@ export const strideEntities = defineEntities({
       session_id: z.string().nullable(), prescription_json: z.string(), item_ids_json: z.string(), created_at: z.string() }),
   },
 
+  /**
+   * A signed-in account with no seat here asking for a gym of its own. One row per account
+   * (`identity_key` is unique), written by the signup system principal only. Not on the
+   * permission graph: nothing is ever granted on a signup.
+   */
+  signup: {
+    table: 'train_signups',
+    fields: z.object({ id: z.string(), identity_key: z.string(), tenant_id: z.string(), scope_id: z.string(),
+      owner_id: z.string(), request_id: z.string(), created_at: z.string() }),
+  },
 });

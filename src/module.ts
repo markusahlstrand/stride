@@ -3,6 +3,7 @@ import {
   addDecimal,
   compareDecimal,
   dataSubjectId,
+  inList,
   LIST_PAGE_MAX,
   mulDecimal,
   orgId,
@@ -5215,9 +5216,11 @@ const wearableOp: OperationHandler<z.infer<typeof wearableInput>, WearableView> 
       args,
     };
   };
-  const kindClause = kinds ? ` AND kind IN (${kinds.map(() => '?').join(', ')})` : '';
+  // One bound parameter however many kinds were asked for: a Durable Object refuses the 101st '?'.
+  const kindList = kinds ? inList(kinds) : null;
+  const kindClause = kindList ? ` AND kind IN ${kindList.sql}` : '';
   const q = {
-    activities: from('train_activities', 'started_at', 'started_at DESC, id', kindClause, kinds ?? []),
+    activities: from('train_activities', 'started_at', 'started_at DESC, id', kindClause, kindList ? [...kindList.params] : []),
     sleep: from('train_sleep_nights', 'night', 'night DESC, id'),
     days: from('train_activity_days', 'day', 'day DESC, source'),
   };
@@ -5538,6 +5541,146 @@ const programInReach: GuardPredicate = async (ctx, _config, input) => {
   );
 };
 
+// ----- signup: a gym of one's own ---------------------------------------------
+//
+// A signed-in account with no seat in this gym asks for a gym of its own. The sign-in
+// edge (`src/signup-routes.ts`) runs these as the `signup` SYSTEM principal, which is
+// the only holder of `signup:provision`: no role a person holds carries it. Every input
+// is derived by the edge from the verified session and the install — the browser sends
+// nothing. Nothing here reads or writes a single row of this gym's training data; the
+// newcomer gets a tenant of their own and never a seat in this one.
+
+/** What a new gym is entitled to: the SKU flag of every module this vertical runs. */
+const SIGNUP_ENTITLEMENTS = [
+  { key: 'workorder', plan: null },
+  { key: 'invites', plan: null },
+  { key: 'stride', plan: null },
+];
+
+const identityKey = z.string().regex(/^[0-9a-f]{64}$/, 'an identity key is a SHA-256 hex digest');
+
+export const requestGymInput = z.object({
+  identityKey,
+  /** The address the account's issuer VERIFIED. The new owner seat is reserved for it. */
+  ownerEmail: z.string().email().max(320),
+  /** What the gym is called to begin with: the edge derives it from the person's name. */
+  name: z.string().trim().min(1).max(80),
+  /** The issuer this install signs in with; the new gym gets a client of its own there. */
+  signInIssuer: z.string().url().nullable(),
+  /** The app's registered slug, as the router names it: a signup makes another install of it. */
+  vertical: z.string().min(1).max(100),
+});
+export const gymStatusInput = z.object({ identityKey });
+
+export interface SignupView {
+  id: string | null;
+  state: 'none' | 'pending' | 'ready' | 'failed';
+  hostname: string | null;
+  error: string | null;
+  requestedAt: string | null;
+}
+
+interface SignupRow {
+  id: string;
+  identity_key: string;
+  tenant_id: string;
+  scope_id: string;
+  owner_id: string;
+  request_id: string;
+  created_at: string;
+}
+
+/** How a signup stands: the platform's answer to its `provision-tenant` request, read from this scope's journal. */
+function signupViewOf(ctx: OperationContext, row: SignupRow): SignupView {
+  // Newest first, at most 200 (the journal read's ceiling): a gym that sees more pending
+  // signups than that at once reads the older ones as pending until they drop into the window.
+  const entry = ctx
+    .platformRequests({ kind: 'provision-tenant', limit: 200 })
+    .find((e) => !('undecodable' in e) && e.id === row.request_id);
+  const base = { id: row.id, requestedAt: row.created_at };
+  if (!entry || 'undecodable' in entry || entry.status === 'pending') {
+    return { ...base, state: 'pending', hostname: null, error: null };
+  }
+  if (entry.status === 'failed') {
+    return { ...base, state: 'failed', hostname: null, error: entry.lastError ?? 'the platform could not create the gym' };
+  }
+  const result = (entry.result ?? {}) as { hostname?: string | null };
+  return { ...base, state: 'ready', hostname: result.hostname ?? null, error: null };
+}
+
+const requestGymOp: OperationHandler<z.infer<typeof requestGymInput>, SignupView> = async (ctx, raw) => {
+  assertAllowed(await ctx.check(TRAIN_PERM.signupProvision));
+  const input = requestGymInput.parse(raw);
+  const existing = ctx.sql.query<SignupRow>('SELECT * FROM train_signups WHERE identity_key = ?', [input.identityKey])[0];
+  // A retry or a second tab while it is pending, or after it is ready: the same request,
+  // never a second gym.
+  if (existing) {
+    const view = signupViewOf(ctx, existing);
+    if (view.state !== 'failed') return view;
+  }
+
+  // Minted BEFORE the request, so a partial failure resumes on the same tenant, scope and
+  // owner. "Try again" after a failure asks AGAIN with the SAME ids — the platform takes them
+  // as idempotent join keys and converges on the one gym instead of starting a second.
+  const id = existing?.id ?? ulid();
+  const tenant = existing?.tenant_id ?? ulid();
+  const scope = existing?.scope_id ?? ulid();
+  const owner = existing?.owner_id ?? ulid();
+  const request = ctx.requestPlatform({
+    kind: 'provision-tenant',
+    payload: {
+      tenant: { id: tenant, slug: `stride-${tenant.slice(-10).toLowerCase()}`, name: input.name },
+      instance: {
+        vertical: input.vertical,
+        scopeId: scope,
+        slug: 'stride',
+        name: input.name,
+        owner,
+        // Reserved for the address the account's issuer verified: no window, no claim link,
+        // and no other sign-in can take the seat.
+        ownerEmail: input.ownerEmail,
+        // The new gym signs in at the same auth-server as this one, with a client of its own.
+        ...(input.signInIssuer ? { signIn: { issuer: input.signInIssuer } } : {}),
+      },
+      entitlements: SIGNUP_ENTITLEMENTS,
+    },
+  });
+  const now = ctx.now();
+  if (existing) {
+    // The row points at the request that now stands; the failed one stays in the journal.
+    ctx.sql.exec('UPDATE train_signups SET request_id = ? WHERE id = ?', [request, id]);
+  } else {
+    ctx.sql.exec(
+      'INSERT INTO train_signups (id, identity_key, tenant_id, scope_id, owner_id, request_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [id, input.identityKey, tenant, scope, owner, request, now],
+    );
+  }
+  ctx.emit({
+    type: 'stride.gym-requested',
+    schemaVersion: 1,
+    entity: { entityType: 'signup', entityId: id },
+    piiClass: 'none',
+    payload: {
+      id,
+      tenantId: tenant,
+      scopeId: scope,
+      ownerId: owner,
+      requestId: request,
+      retryOf: existing?.request_id ?? null,
+      requestedAt: now,
+    },
+  });
+  return { id, state: 'pending', hostname: null, error: null, requestedAt: now };
+};
+
+const gymStatusOp: OperationHandler<z.infer<typeof gymStatusInput>, SignupView> = async (ctx, raw) => {
+  assertAllowed(await ctx.check(TRAIN_PERM.signupProvision));
+  const input = gymStatusInput.parse(raw);
+  const row = ctx.sql.query<SignupRow>('SELECT * FROM train_signups WHERE identity_key = ?', [input.identityKey])[0];
+  if (!row) return { id: null, state: 'none', hostname: null, error: null, requestedAt: null };
+  return signupViewOf(ctx, row);
+};
+
 export const strideModule: ModuleRegistration = {
   manifest: strideManifest,
   migrations: strideMigrations,
@@ -5614,6 +5757,8 @@ export const strideModule: ModuleRegistration = {
     'stride/set-max-hr': setMaxHrOp,
     'stride/hr-zones': hrZonesOp,
     'stride/progress': progressOp,
+    'stride/request-gym': requestGymOp,
+    'stride/gym-status': gymStatusOp,
     },
   ),
 };
