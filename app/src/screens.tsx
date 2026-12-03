@@ -3381,7 +3381,7 @@ const GOAL_LABELS: Record<Goal, string> = {
  * — the operation takes no id for whose — and they PREFILL a schedule rather
  * than enforcing one: a week you missed is a fact to show, not an error.
  */
-function Onboarding({ me, run }: ScreenProps) {
+export function Onboarding({ me, run, onSaved }: ScreenProps & { onSaved?: () => void }) {
   const [trainee, setTrainee] = useState<TraineeMe | null>(null);
   const [editing, setEditing] = useState(false);
   const [goal, setGoal] = useState<Goal>('general');
@@ -3456,9 +3456,10 @@ function Onboarding({ me, run }: ScreenProps) {
         <button
           className="primary wide"
           onClick={async () => {
-            await run(() => api.onboard(goal, days), 'Saved');
+            const ok = await run(() => api.onboard(goal, days), 'Saved');
             setEditing(false);
             load();
+            if (ok) onSaved?.();
           }}
         >
           {done ? 'Save' : "That's me"}
@@ -4216,7 +4217,7 @@ function SessionClock({
  * Taking it creates an assessment from the gym's baseline plan and opens it
  * PLANNED, like every other workout: you start it when you are warmed up.
  */
-function BaselineStep({ me, run, onOpen }: ScreenProps & { onOpen: (id: string) => void }) {
+export function BaselineStep({ me, run, onOpen }: ScreenProps & { onOpen: (id: string) => void }) {
   const [trainee, setTrainee] = useState<TraineeMe | null>(null);
   const [programs] = useList<ProgramCard>(() => api.programs(), [me?.key]);
   const [templates] = useList<Template>(() => api.templates(), [me?.key]);

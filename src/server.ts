@@ -15,10 +15,15 @@ import { DEV_PROVIDER } from './personas.js';
 import {
   buildStrideHost,
   drainPlatformRequests,
+  drainSignups,
+  ensureSystemRoles,
   linkDevIdentities,
   seedStride,
   type StrideWorld,
 } from './seed.js';
+import { SYSTEM_PRINCIPALS } from './modules.js';
+import { mountSignup, signupStateOf, type Newcomer, type SignupDeps } from './signup-routes.js';
+
 
 // ============================================================================
 // A deliberately THIN dev API. Each route authenticates, gets the scope, and
@@ -77,6 +82,11 @@ const world: StrideWorld = await seedStride(host, dataDir);
 // Bind each persona's `sub` to its principal. Runs on every boot, not just a
 // fresh seed, so an existing `.data` dir picks up its identity links.
 await linkDevIdentities(host, world);
+// The system principals' roles, on every boot: the same idempotent assignment the worker's
+// `onProvision` makes at every reconcile, so a `.data` seeded before a system role existed
+// receives it without being reseeded.
+await ensureSystemRoles(host, world.t1, world.s1);
+await ensureSystemRoles(host, world.t2, world.s2);
 
 /**
  * THE RELYING PARTY. `directory: host.admin` is the same identity directory the
@@ -134,6 +144,7 @@ app.use('*', async (c, next) => {
   await next();
   try {
     await drainPlatformRequests(host, world.t1, world.s1);
+    await drainSignups(host, world);
   } catch (err) {
     console.error('platform drain failed', err);
   }
@@ -183,6 +194,7 @@ app.get('/api/session', async (c) => {
   const headers = c.req.raw.headers;
   const subject = await login.subject(headers).catch(() => null);
   const caller = subject ? await login.caller(headers).catch(() => null) : null;
+  const who = subject && !caller ? await newcomerOf(headers) : null;
   return c.json({
     signedIn: subject !== null,
     seated: caller !== null,
@@ -190,8 +202,39 @@ app.get('/api/session', async (c) => {
     principal: caller?.principal ?? null,
     email: subject?.email ?? null,
     name: subject?.name ?? null,
+    signup: who ? await signupStateOf(c, signupDeps, who).catch(() => null) : null,
   });
 });
+
+/**
+ * A signed-in person with no gym anywhere. Locally there is no hostname to say which gym
+ * they arrived at, so the request is recorded in Nordkraft's scope — as though they had
+ * opened its address — and they get no access to it. `drainSignups` in `seed.ts` makes the gym.
+ */
+async function newcomerOf(headers: Headers): Promise<Newcomer | null> {
+  if (await login.caller(headers).catch(() => null)) return null;
+  const subject = await login.subject(headers).catch(() => null);
+  if (!subject) return null;
+  return {
+    node: { tenantId: world.t1, scopeId: world.s1 },
+    issuer: login.issuer,
+    sub: subject.sub,
+    // The dev issuer verifies every persona's address; a hosted issuer is asked, in worker.ts.
+    verifiedEmail: subject.email ?? null,
+    name: subject.name ?? null,
+  };
+}
+
+const signupDeps: SignupDeps = {
+  newcomer: (c) => newcomerOf(c.req.raw.headers),
+  scopeAsSignup: (_c, node) => host.getScope(SYSTEM_PRINCIPALS.signup, node.tenantId, node.scopeId),
+  signInIssuer: async () => login.issuer,
+  vertical: () => 'stride',
+  // Locally every gym is served from this one app: once the login is linked to the new gym,
+  // reloading the app lands in it.
+  destination: () => '/',
+};
+mountSignup(app, signupDeps);
 
 // THE REAL SURFACE, DERIVED. Not one route written here: `mountOperations` reads
 // the `http` declarations in `src/model.ts` and builds the table. The deployed

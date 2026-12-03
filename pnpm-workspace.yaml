@@ -6,9 +6,11 @@ packages:
 # binary, so a build is the point rather than a smell:
 #   better-sqlite3 — the native SQLite the local harness runs on
 #   esbuild        — the bundler the substrat CLI uses to build a worker
+#   workerd        — the runtime wrangler ships, which `substrat push` builds the worker with
 allowBuilds:
   better-sqlite3: true
   esbuild: true
+  workerd: true
 
 # pnpm 11 defaults minimumReleaseAge to 1440 minutes: a version published less than 24h
 # ago fails `--frozen-lockfile` in CI. A kernel bump is always adopted the day it ships,

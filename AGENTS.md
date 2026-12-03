@@ -210,6 +210,7 @@ reasoning behind every choice: [`spec/concept.md`](spec/concept.md).
 | **baseline** | a programme of kind `assessment`, normally from the "Baseline — strength & symmetry" template: sixteen light sets covering the whole body, ten of them per side, all doable with dumbbells, a band and a mat. Offered as the **skippable third step of onboarding** (`BaselineStep`, dismissal remembered per device) and for ever from Progress. Not a table — it is the first point on every curve in `stride/progress` |
 | **progress** | `stride/progress` — nothing stored. A **walk over sessions** (`result:read` per session) folded into one point per (exercise, side, session): best set, volume, pace. `symmetry` compares left and right from the latest session both were logged in, as a percentage in integer arithmetic |
 | **quick log** | `train_quick_logs` — a diary line: food (`Yoghurt with muesli`) or an activity with a count (`Pull-up × 5`). Free text, so it prescribes nothing and **earns no exercise**. The list you repeat from is READ OFF the lines (`stride/quick-recents`: distinct labels, newest first, case-insensitive) — no catalogue table. Append-only; a mistake is a row in `train_quick_log_voids`, and every read of lines carries `QUICK_NOT_VOIDED`. Same keys as a measurement (narrowed `result:log`/`result:read` on the trainee record): no new permission. Card on Today, `quicklog.tsx` |
+| **signup** | `train_signups` — a signed-in account with **no seat here** asking for a gym of its own. One row per account, keyed on SHA-256(issuer\|sub\|stride), never the email. Its state is read off the scope's intent journal (`provision-tenant`), never copied. Written only by the `signup` **system principal** (`signup:provision`, `holder: 'system'`); no person holds it. A newcomer gets a NEW tenant, never a seat in this one |
 | **measurement** | `train_measurements` — weight, girths, grip, shoulder range of motion. Append-only, decimal strings, sided where a body is. Gated by `result:log` / `result:read` on the **trainee record**: no new keys |
 
 **A description is paragraphs, and the shape is fixed**: the one-line summary a row shows,
@@ -614,6 +615,37 @@ staff read "programme". Guarded by test 25.
   should eventually page with `pageVisible` and hand the app a cursor; that changes the
   HTTP surface and the React app, so it is a design decision, not a version upgrade.
   One programme by id is `getWorkOrder(ctx, id)` — never a list you `.find` through.
+
+## A gym of one's own: signing in with no seat is the front door
+
+Signed in, verified, and a member of nothing used to be a dead end ("ask an admin for an
+invitation"). Now the gate (`NewGymGate`, `app/src/newgym.tsx`) offers **Create my gym**, and the
+platform's `provision-tenant` intent (Substrat 0.223, #3202) makes a **new tenant** with its own
+hostname and sign-in client, and the owner seat **reserved for the requester's verified address**.
+The same pattern as podcasts-signup; read its `spec/signup-design.md` for the platform contract.
+
+- **The browser sends nothing.** `POST /api/signup` (`src/signup-routes.ts`, mounted by both
+  runtimes) takes no input: account, address, issuer, app slug and the gym's first name all come
+  from the session and the router. JSON + same-origin only. No verified address → 409, because an
+  open seat is what this design rules out.
+- **It runs as the `signup` system principal** (`SYSTEM_PRINCIPALS` in `modules.ts`, fixed id),
+  which alone holds `signup-provisioner`. `onProvision` assigns it on every provision AND reconcile;
+  a gym provisioned before this existed has no edge until its next reconcile, and the gate then
+  shows the request's refusal instead of a gym. Locally `ensureSystemRoles` does the same on boot.
+- **One gym per account.** A retry or a second tab answers the same request. After a `failed`
+  one, *Try again* re-asks with the **same** tenant, scope and owner ids, which the platform takes
+  as idempotent join keys — never a second gym.
+- **The seat is claimed by address.** `seatOf` in `worker.ts` is `resolvePrincipal` **then**
+  `claimOwnerByAddress`; drop the second half and the new owner is turned away from their own gym.
+- **`FirstRun`** is what the new admin meets: one tap installs the starter library and enrols them
+  (`train-myself`), then `Onboarding` and `BaselineStep`. Shown when an admin has no trainee record
+  and an empty catalogue, and latched until they finish.
+- **Before it works hosted:** `substrat.provisions` declares `t-5ra4yxscep/stride`; Substrat staff
+  must grant the tenant-provisioner capability, and the install must sign in through an
+  auth-server of its own tenant. Until then every request settles `failed` with the platform's reason.
+- **Locally** `drainSignups` (in `seed.ts`) plays the platform: it provisions the gym with the
+  seed's own `provisionGym` and links the persona whose address the seat was reserved for. Sign in
+  as **Sam Lind** (`dev|stranger`, linked to nothing) to walk it. Guarded by `test/signup.test.ts`.
 
 ## Withings is harness code, and syncing is just logging as the person
 

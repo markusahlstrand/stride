@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  isUndecodablePlatformRequest,
   orgId,
   platformActorId,
+  platformRequestId,
   principalId,
   scopeId,
   tenantId,
@@ -22,13 +22,15 @@ import {
   traineeEntityPerms,
   MODULES,
   ROLES,
+  SYSTEM_PRINCIPALS,
+  SYSTEM_ROLES,
 } from './modules.js';
 
 // The module set, role table and grant shapes live in `modules.ts` — shared with
 // the deployed worker, which cannot import this file (it would drag SQLite into
 // a Durable Object bundle). Re-exported so existing callers are unaffected.
 export { MODULES, ROLES, ENTITY_GRANTS } from './modules.js';
-import { DEV_PROVIDER, SUB } from './personas.js';
+import { DEV_PROVIDER, PERSONAS, SUB } from './personas.js';
 
 // ============================================================================
 // The seeded world. TWO tenants on purpose: the first is the gym the scenario
@@ -100,8 +102,20 @@ export async function drainPlatformRequests(
   const pending = await host.listPlatformRequests(tenant, scope);
   let settled = 0;
   for (const request of pending) {
-    // A journal row that does not decode has no id we can settle by; leave it for a person to look at.
-    if (isUndecodablePlatformRequest(request)) continue;
+    // The journal now reports a row it cannot decode instead of dropping it. Settle it
+    // failed, with the reason, when it has an id to settle by; nothing here can run it.
+    if ('undecodable' in request) {
+      if (request.id) {
+        await host.settlePlatformRequest(tenant, scope, platformRequestId.parse(request.id), {
+          status: 'failed',
+          lastError: request.decodeError,
+        });
+      }
+      continue;
+    }
+    // A new gym is the PLATFORM's to make (`src/dev/platform.ts` stands in for it locally),
+    // not this drain's: leave it pending rather than settling it as unhandled.
+    if (request.kind === 'provision-tenant') continue;
     try {
       if (request.kind !== 'stride:onboard') {
         throw new Error(`no handler for platform intent kind: ${request.kind}`);
@@ -165,7 +179,7 @@ export function buildStrideHost(dir: string): SqliteScopeHost {
  * scope, the role table, and the owner holding admin. This is what an
  * instantiate button would call — no demo cast, no fixtures.
  */
-async function provisionGym(
+export async function provisionGym(
   host: SqliteScopeHost,
   input: { tenantId: TenantId; scopeId: ScopeId; owner: PrincipalId; slug: string; name: string },
 ): Promise<void> {
@@ -197,6 +211,29 @@ async function provisionGym(
     roleKey: 'admin',
     node: { tenantId: input.tenantId, scopeId: null },
   });
+  await ensureSystemRoles(host, input.tenantId, input.scopeId);
+}
+
+/**
+ * The system principals' roles in one gym — what the worker's `onProvision` assigns on every
+ * provision and reconcile. Idempotent, so the dev server runs it on every boot: a `.data`
+ * seeded before a system role existed receives it the same way a hosted gym does at its next
+ * reconcile, without being reseeded. `defineRole` comes first for the same reason.
+ */
+export async function ensureSystemRoles(host: SqliteScopeHost, tenant: TenantId, scope: ScopeId): Promise<void> {
+  const staff = platformActorId.parse(ulid());
+  for (const role of ROLES.filter((r) => r.holder === 'system')) {
+    await host.admin.defineRole(staff, tenant, role);
+  }
+  for (const who of Object.keys(SYSTEM_ROLES) as (keyof typeof SYSTEM_ROLES)[]) {
+    for (const roleKey of SYSTEM_ROLES[who]) {
+      await host.admin.assignRole(staff, {
+        principalId: SYSTEM_PRINCIPALS[who],
+        roleKey,
+        node: { tenantId: tenant, scopeId: scope },
+      });
+    }
+  }
 }
 
 /**
@@ -575,5 +612,64 @@ export async function linkDevIdentities(
       tenantId: tenant,
       scopeId: scope,
     });
+  }
+}
+
+// ============================================================================
+// The LOCAL stand-in for the platform's `provision-tenant` drain — harness code,
+// never deployed.
+//
+// Hosted, the platform creates the tenant, its scope, entitlements and blob store,
+// binds a hostname, registers a sign-in client, and reserves the owner seat for the
+// requester's verified address; that address's next sign-in claims it. Here the same
+// intent is picked up from the gym's journal, the gym is provisioned on this SQLite
+// host with the SAME `provisionGym` the seed uses, and the persona whose address the
+// seat was reserved for is linked to its owner — the dev issuer's stand-in for "a
+// sign-in whose issuer verified that address". Then the intent is settled, as the
+// platform settles it. A persona with no such address takes nothing.
+// ============================================================================
+
+interface ProvisionTenantPayload {
+  tenant: { id: string; slug: string; name: string };
+  instance: { scopeId: string; owner: string; ownerEmail?: string; slug: string; name: string };
+}
+
+/** Run every pending `provision-tenant` intent of the two seeded gyms, once. */
+export async function drainSignups(host: SqliteScopeHost, world: StrideWorld): Promise<void> {
+  const staff = platformActorId.parse(ulid());
+  for (const node of [
+    { tenantId: world.t1, scopeId: world.s1 },
+    { tenantId: world.t2, scopeId: world.s2 },
+  ]) {
+    const pending = await host.listPlatformRequests(node.tenantId, node.scopeId);
+    for (const r of pending) {
+      if ('undecodable' in r || r.kind !== 'provision-tenant' || r.status !== 'pending') continue;
+      const p = r.payload as ProvisionTenantPayload;
+      try {
+        const t = tenantId.parse(p.tenant.id);
+        const s = scopeId.parse(p.instance.scopeId);
+        const owner = principalId.parse(p.instance.owner);
+        const persona = PERSONAS.find((x) => x.email === p.instance.ownerEmail);
+        if (!persona) throw new Error('no dev persona has the address the owner seat is reserved for');
+        await provisionGym(host, { tenantId: t, scopeId: s, owner, slug: p.tenant.slug, name: p.tenant.name });
+        await host.admin.linkIdentity(staff, {
+          provider: DEV_PROVIDER,
+          externalId: persona.sub,
+          principal: owner,
+          tenantId: t,
+          scopeId: s,
+        });
+        await host.settlePlatformRequest(node.tenantId, node.scopeId, platformRequestId.parse(r.id), {
+          status: 'done',
+          result: { tenantId: t, scopeId: s, hostname: null },
+        });
+        console.log(`[dev platform] created gym ${p.tenant.slug} for ${persona.sub}`);
+      } catch (err) {
+        await host.settlePlatformRequest(node.tenantId, node.scopeId, platformRequestId.parse(r.id), {
+          status: 'failed',
+          lastError: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+        });
+      }
+    }
   }
 }

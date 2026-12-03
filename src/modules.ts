@@ -1,4 +1,4 @@
-import { definePermissions, type PermissionKey, type RoleDefinition } from '@substrat-run/contracts';
+import { definePermissions, principalId, type PermissionKey, type RoleDefinition } from '@substrat-run/contracts';
 import { workorderModule, PERM as WO } from '@substrat-run/engine-workorder';
 import { invitesModule, INVITES_PERM } from '@substrat-run/engine-invites';
 import { strideModule } from './module.js';
@@ -113,7 +113,29 @@ export const ROLES: RoleDefinition[] = [
     ],
     source: 'vertical',
   },
+  /**
+   * The sign-in edge, asking for a gym of one's own on behalf of a signed-in account that
+   * has no seat here. NOT a person: `holder: 'system'` means the platform refuses to confer
+   * it on anyone, and the invitation routes never offer it. It holds exactly one key, and
+   * that key reads none of this gym's training data.
+   */
+  { key: 'signup-provisioner', permissions: [TRAIN_PERM.signupProvision], source: 'vertical', holder: 'system' },
 ];
+
+/**
+ * The system principals every gym has, with fixed ids. A principal id is an ADDRESS, not a
+ * credential: nothing can sign in as one. Only this app's own code acts as them — the
+ * sign-in edge as `signup` — and each holds exactly the roles in SYSTEM_ROLES. The same id in
+ * every tenant is safe because a role is assigned per scope, not per id.
+ */
+export const SYSTEM_PRINCIPALS = {
+  signup: principalId.parse('01JZST0000000000000000S001'),
+} as const;
+
+/** The roles each system principal holds, assigned at every provision and reconcile. */
+export const SYSTEM_ROLES: { [K in keyof typeof SYSTEM_PRINCIPALS]: readonly string[] } = {
+  signup: ['signup-provisioner'],
+};
 
 /** What a coach holds against their OWN coach record. */
 export const coachEntityPerms: PermissionKey[] = [

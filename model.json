@@ -1267,6 +1267,45 @@
         "coach_id"
       ]
     },
+    "signup": {
+      "table": "train_signups",
+      "fields": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "identity_key": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "owner_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "identity_key",
+          "tenant_id",
+          "scope_id",
+          "owner_id",
+          "request_id",
+          "created_at"
+        ],
+        "additionalProperties": false
+      }
+    },
     "sleepNight": {
       "table": "train_sleep_nights",
       "fields": {
