@@ -203,7 +203,7 @@ describe('MCP JSON-RPC reads logged training', () => {
     expect(response.status).toBe(200);
     const envelope = await response.json() as {
       error?: unknown;
-      result: { isError?: boolean; content: { text: string }[]; structuredContent: unknown; tools: typeof tools };
+      result: { isError?: boolean; content: { text: string }[]; tools: typeof tools };
     };
     expect(envelope.error).toBeUndefined();
     return envelope.result;
@@ -259,14 +259,14 @@ describe('MCP JSON-RPC reads logged training', () => {
 
   it('follows whoami → my-programs → get-program → progress using real logged sets', async () => {
     const me = await call(adminApp, 'stride/whoami');
-    expect(me.structuredContent).toMatchObject({ role: 'admin', traineeId });
+    expect(JSON.parse(me.content[0]!.text)).toMatchObject({ role: 'admin', traineeId });
     const list = await call(adminApp, 'stride/my-programs');
     expect(JSON.parse(list.content[0].text)).toContainEqual(expect.objectContaining({
       id: programId, status: 'in_progress', setsLogged: 2,
     }));
     const detail = await call(adminApp, 'stride/get-program', { programId });
     expect(detail.isError).not.toBe(true);
-    const workout = detail.structuredContent as ProgramDetail;
+    const workout = JSON.parse(detail.content[0]!.text) as ProgramDetail;
     expect(workout.program.id).toBe(programId);
     expect(workout.items[0].exercise).toMatchObject({ id: exerciseId, name: expect.any(String) });
     expect(workout.sessions).toHaveLength(1);
@@ -274,7 +274,7 @@ describe('MCP JSON-RPC reads logged training', () => {
       .toEqual([{ reps: 10, load: '20' }, { reps: 8, load: '20' }]);
     const progress = await call(adminApp, 'stride/progress', { traineeId });
     expect(progress.isError).not.toBe(true);
-    const curve = progress.structuredContent as ProgressView;
+    const curve = JSON.parse(progress.content[0]!.text) as ProgressView;
     expect(curve.sessionsSeen).toBe(1);
     expect(curve.exercises).toHaveLength(1);
     expect(curve.exercises[0]).toMatchObject({ exerciseId, name: workout.items[0].exercise!.name });
@@ -303,6 +303,6 @@ describe('MCP JSON-RPC reads logged training', () => {
     expect(detail.content[0].text).toContain('permission denied');
     const progress = await call(strangerApp, 'stride/progress', { traineeId });
     expect(progress.isError).not.toBe(true);
-    expect(progress.structuredContent).toMatchObject({ sessionsSeen: 0, exercises: [] });
+    expect(JSON.parse(progress.content[0]!.text)).toMatchObject({ sessionsSeen: 0, exercises: [] });
   });
 });

@@ -40,6 +40,7 @@ export const SUB = {
   bjorn: 'dev|bjorn',
   rutger: 'dev|rutger',
   newcomer: 'dev|newcomer',
+  stranger: 'dev|stranger',
 } as const;
 
 export const PERSONAS: DevPersona[] = [
@@ -80,5 +81,13 @@ export const PERSONAS: DevPersona[] = [
     name: 'Someone with an invitation',
     email: 'newcomer@example.test',
     note: 'no seat yet — accept an invitation',
+  },
+  // Signed in, and linked to NOTHING: no principal in any gym. The gate offers them a gym
+  // of their own, and the local stand-in for the platform (`drainSignups` in `seed.ts`) makes it.
+  {
+    sub: SUB.stranger,
+    name: 'Sam Lind',
+    email: 'sam@example.test',
+    note: 'no gym anywhere — create your own',
   },
 ];

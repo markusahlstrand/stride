@@ -691,4 +691,27 @@ export const strideMigrations: SqlMigration[] = [
       ALTER TABLE train_set_results ADD COLUMN note TEXT;
     `,
   },
+  {
+    version: '0018-signup',
+    sql: `
+      -- A GYM OF ONE'S OWN: a signed-in account with no seat here asked for one. One row per
+      -- account, keyed on SHA-256(issuer|sub|stride) — never the email, which two identities
+      -- may share — so a retry or a second tab answers the same request instead of minting a
+      -- second gym. The ids are minted BEFORE the platform request, so a partial failure
+      -- resumes on the same tenant, scope and owner. How it stands is read from this scope's
+      -- own intent journal, never copied here. No personal data: the address the owner seat
+      -- is reserved for rides the platform request only. Written and read only under
+      -- signup:provision, which only the signup system principal holds.
+      CREATE TABLE train_signups (
+        id           TEXT PRIMARY KEY NOT NULL,
+        identity_key TEXT NOT NULL,
+        tenant_id    TEXT NOT NULL,
+        scope_id     TEXT NOT NULL,
+        owner_id     TEXT NOT NULL,
+        request_id   TEXT NOT NULL,
+        created_at   TEXT NOT NULL,
+        UNIQUE (identity_key)
+      );
+    `,
+  },
 ];

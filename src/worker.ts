@@ -7,13 +7,16 @@ import { knownOperations, operations } from './model.js';
 import {
   authorizationServersOf,
   oidcRpAuthProvider,
+  verifiedEmailOf,
   type AuthProvider,
+  type AuthSubject,
   type IdentityDO,
 } from '@substrat-run/vertical-auth';
 import { PermissionDenied } from '@substrat-run/kernel';
 import { resolveScopedEnvSpec, z, type PrincipalId, type ScopeId, type TenantId } from '@substrat-run/contracts';
 import { AUTH_CONFIG_KEY, ConfigDO } from './config-do.js';
-import { MODULES, ROLES } from './modules.js';
+import { MODULES, ROLES, SYSTEM_PRINCIPALS, SYSTEM_ROLES } from './modules.js';
+import { mountSignup, signupStateOf, type Newcomer, type SignupDeps } from './signup-routes.js';
 import { withingsRoutes, type WithingsCall } from './withings-routes.js';
 import type { LinkStore, WithingsApp, WithingsLink } from './withings.js';
 import type { WhoAmI } from './module.js';
@@ -197,6 +200,26 @@ function nodeFor(request: Request, env: Env): { tenantId: TenantId; scopeId: Sco
 }
 
 /**
+ * The principal this verified subject holds in this gym, or null.
+ *
+ * Bound already, or the first sign-in inside an open owner seat's window: `resolvePrincipal`.
+ * A seat RESERVED for an address — every gym a signup creates — is claimed by the sign-in whose
+ * issuer verified that address, whenever it comes; the window does not apply to it, and no
+ * other sign-in can take it. One function, so the shell and the API cannot disagree.
+ */
+async function seatOf(
+  env: Env,
+  node: { tenantId: TenantId; scopeId: ScopeId },
+  subject: AuthSubject,
+): Promise<string | null> {
+  const directory = identityDo(env, node);
+  return (
+    (await directory.resolvePrincipal(node.scopeId, subject.sub)) ??
+    (await directory.claimOwnerByAddress(node.scopeId, subject.sub, verifiedEmailOf(subject)))
+  );
+}
+
+/**
  * WHO IS ASKING, and WHERE.
  *
  * Three independent answers, and all three have to agree:
@@ -245,7 +268,7 @@ async function principalOf(
   // This one STAYS a `PermissionDenied`, and therefore a 403. It is a genuine
   // refusal of a genuine identity: re-authenticating would change nothing, so
   // sending a client back to the issuer would loop it forever.
-  const principal = await identityDo(env, node).resolvePrincipal(node.scopeId, subject.sub);
+  const principal = await seatOf(env, node, subject);
   if (!principal) {
     throw new PermissionDenied(
       `signed in as ${subject.email ?? subject.sub}, but that account has no seat in this gym`,
@@ -301,8 +324,21 @@ mountPlatformSurface<Env>(app, {
    */
   onProvision: async (env, b) => {
     const identity = identityDo(env, b);
-    await identity.setPendingOwner(b.scopeId, b.owner);
+    // When the platform names the installer's address — always, for a gym made by a signup —
+    // the seat is RESERVED for it: that address's own sign-in claims it, with no window and no
+    // claim link, and nobody else's can. Without an address the seat is minted open, and the
+    // first sign-in claims it, as it always has.
+    const seat = await identity.setPendingOwner(b.scopeId, b.owner, b.parentScopeId, b.ownerEmail);
     if (b.slug) await identity.recordSite(b.scopeId, b.slug, b.name ?? b.slug);
+    // The system principals, each holding exactly its own roles. An assignment is one tuple,
+    // INSERT OR REPLACE, so this is safe on every reconcile — which is how a gym provisioned
+    // before a system role existed receives it.
+    const host = hostFor(env);
+    for (const who of Object.keys(SYSTEM_ROLES) as (keyof typeof SYSTEM_ROLES)[]) {
+      for (const role of SYSTEM_ROLES[who]) await host.assignScopeRole(b.scopeId, SYSTEM_PRINCIPALS[who], role);
+    }
+    // The platform refuses a provision that named an address the hook did not reserve.
+    return { ownerAddressReserved: seat.ownerAddressReserved };
   },
 
   /** Re-source a reconcile's owner from our own record, so a scope-DO wipe can be
@@ -341,7 +377,9 @@ app.get('/api/session', async (c) => {
   // Resolving CLAIMS the owner seat when it is unclaimed — the same call
   // `principalOf` makes, so the shell and the API can never disagree about who
   // this person is.
-  const principal = subject ? await identity.resolvePrincipal(node.scopeId, subject.sub) : null;
+  const principal = subject ? await seatOf(c.env, node, subject) : null;
+  // Signed in with no seat here: where their own gym stands, so the gate can offer one.
+  const who = subject && !principal ? await newcomerOf(c.env, c.req.raw) : null;
   return c.json({
     signedIn: subject !== null,
     seated: principal !== null,
@@ -349,8 +387,55 @@ app.get('/api/session', async (c) => {
     principal,
     email: subject?.email ?? null,
     name: subject?.name ?? null,
+    signup: who ? await signupStateOf(c, signupDeps, who).catch(() => null) : null,
   });
 });
+
+// ============================================================================
+// A GYM OF ONE'S OWN — the same routes `server.ts` mounts (src/signup-routes.ts).
+// The platform's `provision-tenant` (#3202) creates the tenant, its scope, a hostname
+// and a sign-in client, and reserves the owner seat for the requester's verified
+// address; `seatOf` above is what lets that address claim it.
+// ============================================================================
+
+/** A verified sign-in with no seat in this gym, or null. */
+async function newcomerOf(env: Env, req: Request): Promise<Newcomer | null> {
+  const node = nodeFor(req, env);
+  const { choice } = await authChoiceFor(env, req);
+  const issuer = choice?.issuer.replace(/\/$/, '') ?? null;
+  const subject = await authProviderFor(env, req)
+    .then((p) => p.resolve(req.headers))
+    .catch(() => null);
+  if (!subject || !issuer) return null;
+  if (await seatOf(env, node, subject)) return null;
+  return { node, issuer, sub: subject.sub, verifiedEmail: verifiedEmailOf(subject), name: subject.name ?? null };
+}
+
+const signupDeps: SignupDeps = {
+  newcomer: (c) => newcomerOf(c.env as Env, c.req.raw),
+  scopeAsSignup: (c, node) =>
+    hostFor(c.env as Env).getScope(SYSTEM_PRINCIPALS.signup, node.tenantId, node.scopeId),
+  signInIssuer: async (c) => {
+    const { choice } = await authChoiceFor(c.env as Env, c.req.raw);
+    return choice?.issuer.replace(/\/$/, '') ?? null;
+  },
+  // The router names the app it routed to; that is the vertical a new gym runs.
+  vertical: (c) => {
+    const env = c.env as Env;
+    try {
+      return (
+        // The same reading `nodeFor` makes, so the two cannot disagree about the assertion.
+        readRoutedNode(c.req.raw.headers, {
+          ...(ROUTER_TRUST.secret(env) ? { expectedSecret: ROUTER_TRUST.secret(env) } : {}),
+        })?.verticalSlug ?? null
+      );
+    } catch {
+      return null;
+    }
+  },
+  destination: (_c, hostname) => (hostname ? `https://${hostname}/` : null),
+};
+mountSignup(app, signupDeps);
 
 // ============================================================================
 // WITHINGS — body measurements from a connected scale.

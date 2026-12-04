@@ -33,6 +33,7 @@ import {
   useWakeLock,
 } from './session';
 import { Figure, type Pose } from './figures';
+import { FirstRun, NewGymGate, useFreshGym } from './newgym';
 
 // ============================================================================
 // The shell: the signed-in header, a notice banner, and the bottom tab bar.
@@ -191,6 +192,9 @@ function NoticeBanner({ notice, onDismiss }: { notice: NonNullable<Notice>; onDi
 
 export function App() {
   const [me, setMe] = useState<CastMember | null>(null);
+  /** Bumped to re-ask `whoami` — enrolling yourself is what gives you a `traineeId`. */
+  const [meVersion, setMeVersion] = useState(0);
+  const reloadMe = useCallback(() => setMeVersion((v) => v + 1), []);
   /** Both runtimes. The dev issuer and the hosted one answer the same shape. */
   const [session, setSession] = useState<AuthSession | null>(null);
   const [route, navigate] = useRoute();
@@ -264,7 +268,16 @@ export function App() {
         }),
       )
       .catch(() => setMe(null));
-  }, [session?.seated, session?.email, session?.name]);
+  }, [session?.seated, session?.email, session?.name, meVersion]);
+
+  // A gym nobody has set up yet — what a signup leaves its new admin in — opens on the
+  // first-run steps instead of an empty Today. Latched, so it stays until they are done
+  // even though the steps themselves are what make the gym stop looking fresh.
+  const fresh = useFreshGym(me);
+  const [firstRun, setFirstRun] = useState(false);
+  useEffect(() => {
+    if (fresh) setFirstRun(true);
+  }, [fresh]);
 
   const staff = me?.role === 'admin' || me?.role === 'coach';
   const tab = tabOf(route, me?.role);
@@ -307,23 +320,27 @@ export function App() {
         href="/api/auth/login"
       />
     );
-  if (!session.seated)
-    return (
-      <Gate
-        title="Not a member here"
-        body={`You are signed in${
-          session.email ? ` as ${session.email}` : ''
-        }, but this account has no seat in this gym. Ask an admin for an invitation.`}
-        action="Sign out"
-        href="/api/auth/logout?federated"
-        quiet
-      />
-    );
+  // Signed in with no seat here: offer a gym of their own (`newgym.tsx`).
+  if (!session.seated) return <NewGymGate session={session} />;
 
   return (
     <div className="app">
       <main>
-        {route.name === 'workout' ? (
+        {firstRun && me ? (
+          <FirstRun
+            me={me}
+            run={run}
+            onReload={reloadMe}
+            onOpen={(id) => {
+              setFirstRun(false);
+              openWorkout(id);
+            }}
+            onDone={() => {
+              setFirstRun(false);
+              navigate({ name: 'today' });
+            }}
+          />
+        ) : route.name === 'workout' ? (
           <ProgramDetailScreen
             key={`${route.id}/${route.occurrenceId ?? ''}`}
             programId={route.id}

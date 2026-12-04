@@ -20,29 +20,30 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.1",
-    "@substrat-run/adapter-cloudflare": "^0.146.0",
-    "@substrat-run/adapter-sqlite": "^0.146.0",
-    "@substrat-run/contracts": "^0.146.0",
-    "@substrat-run/engine-invites": "^0.9.23",
-    "@substrat-run/engine-workorder": "^0.12.30",
-    "@substrat-run/kernel": "^0.146.0",
-    "@substrat-run/vertical-auth": "^0.24.1",
-    "@substrat-run/vertical-host": "^0.146.0",
+    "@substrat-run/adapter-cloudflare": "^0.230.0",
+    "@substrat-run/adapter-sqlite": "^0.230.0",
+    "@substrat-run/contracts": "^0.226.0",
+    "@substrat-run/engine-invites": "^0.11.0",
+    "@substrat-run/engine-workorder": "^0.15.0",
+    "@substrat-run/kernel": "^0.230.0",
+    "@substrat-run/vertical-auth": "^0.41.3",
+    "@substrat-run/vertical-host": "^0.230.0",
     "better-sqlite3": "^13.0.3",
     "hono": "^4.13.13"
   },
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
     "@cloudflare/workers-types": "^5.20260921.1",
-    "@substrat-run/boundary-lint": "^0.7.1",
-    "@substrat-run/cli": "^0.42.0",
-    "@substrat-run/dev-issuer": "^0.2.28",
+    "@substrat-run/boundary-lint": "^0.10.3",
+    "@substrat-run/cli": "^0.71.0",
+    "@substrat-run/dev-issuer": "^0.10.7",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.2",
     "concurrently": "^10.0.5",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.1"
+    "vitest": "^5.0.1",
+    "wrangler": "^4.170.0"
   },
   "substrat": {
     "slug": "stride",
@@ -84,7 +85,7 @@
         "key": "WITHINGS_CLIENT_ID",
         "label": "Withings client ID",
         "description": "From the Withings developer dashboard. Together with the secret, it turns on the Withings card on Progress.",
-        "placeholder": "1782e150\u2026",
+        "placeholder": "1782e150…",
         "required": false,
         "secret": false,
         "group": "Withings"
@@ -101,6 +102,9 @@
     ],
     "outbound": [
       "wbsapi.withings.net"
+    ],
+    "provisions": [
+      "t-5ra4yxscep/stride"
     ]
   }
 }

@@ -200,12 +200,12 @@ describe('phased programmes: snapshots, calendar, achievements and isolation', (
     const app = new Hono(); mountOperations(app, operations, async () => vera, { basePath: '/api', knownOperations });
     const rpc = async (method: string, params: object = {}) => {
       const response = await app.request('/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-      return await response.json() as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[]; isError?: boolean; structuredContent: PhasedProgramView; content: { text: string }[] } };
+      return await response.json() as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[]; isError?: boolean; content: { text: string }[] } };
     };
     const list = await rpc('tools/list');
     expect(list.result.tools.find((t) => t.name === mcpToolName('stride/save-phased-plan'))!.inputSchema.properties.plan).toHaveProperty('properties.phases');
     const read = await rpc('tools/call', { name: mcpToolName('stride/phased-program'), arguments: { programId } });
-    expect(read.result.isError).not.toBe(true); expect(read.result.structuredContent.goal!.value).toBe(10);
+    expect(read.result.isError).not.toBe(true); expect((JSON.parse(read.result.content[0]!.text) as PhasedProgramView).goal!.value).toBe(10);
     const bad = await rpc('tools/call', { name: mcpToolName('stride/assign-phased-plan'), arguments: {} });
     expect(bad.result.isError).toBe(true); expect(bad.result.content[0].text).toContain('startDate');
   });
