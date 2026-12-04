@@ -6,6 +6,7 @@ name: Deploy to Substrat
 #
 # Optional repository variables (Settings → Secrets and variables → Actions → Variables):
 #   SUBSTRAT_TEST_SCOPE_ID      a long-lived scope rebound to every merge (the test env)
+#   SUBSTRAT_PREVIEWS           set to 1 to turn per-PR previews back on (off by default)
 #   SUBSTRAT_PER_BUILD_PREVIEW  set to 1 to also mint a frozen per-build preview URL per push
 
 on:
@@ -99,7 +100,8 @@ jobs:
   preview:
     # A preview built from code that does not typecheck is a URL that wastes an afternoon.
     needs: gates
-    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    # Off unless SUBSTRAT_PREVIEWS is set: a PR runs the gates and nothing is deployed.
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && vars.SUBSTRAT_PREVIEWS != ''
     runs-on: ubuntu-latest
     # Never overlap two runs for the same PR — a rapid re-push waits for the first.
     concurrency: substrat-preview-${{ github.event.number }}
@@ -169,7 +171,8 @@ jobs:
 
   preview_cleanup:
     # Reap only — no repo build needed, so skip checkout/install and just run the CLI.
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    # Runs only while previews are on; a preview left from before then expires on its TTL.
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && vars.SUBSTRAT_PREVIEWS != ''
     runs-on: ubuntu-latest
     concurrency: substrat-preview-${{ github.event.number }}
     steps:
