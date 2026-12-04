@@ -4129,12 +4129,12 @@ function StarterLibrary({ me, run }: ScreenProps) {
  * there is no other honest home for it.
  *
  * A plain `<a>` to the logout route rather than a button — signing out is a
- * navigation the server performs, and the session cookie is cleared by the same
- * provider that set it.
+ * navigation the server performs. The relying party clears its session and
+ * asks the hosted issuer to end the shared sign-in session as well.
  */
 function SignOut() {
   return (
-    <a className="signout" href="/api/auth/logout">
+    <a className="signout" href="/api/auth/logout?federated">
       Sign out
     </a>
   );

@@ -132,7 +132,7 @@ function Shell({
           {children}
         </div>
         {/* A sign-out is a way back, not the thing to do — so it is not the primary. */}
-        <a className="default" href="/api/auth/logout">
+        <a className="default" href="/api/auth/logout?federated">
           Sign out
         </a>
       </main>
